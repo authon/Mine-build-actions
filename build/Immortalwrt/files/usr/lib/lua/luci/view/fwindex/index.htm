@@ -1,0 +1,142 @@
+<%+header%>
+<h2 name="content"><%:Firmware Repo%></h2>
+
+<style>
+.fw-table { width:100%; border-collapse:collapse; margin-bottom:12px; }
+.fw-table th,.fw-table td { padding:6px 8px; border-bottom:1px solid rgba(128,128,128,.25); text-align:left; font-size:13px; }
+.fw-table tr:hover { background:rgba(128,128,128,.08); }
+.fw-bar { position:relative; height:18px; background:rgba(128,128,128,.2); border-radius:9px; overflow:hidden; margin:8px 0; display:none; }
+.fw-bar > i { position:absolute; left:0; top:0; bottom:0; width:0; background:linear-gradient(90deg,#2f7ef7,#38c1f0); transition:width .3s; }
+.fw-bar > span { position:absolute; left:0; right:0; top:0; line-height:18px; text-align:center; font-size:12px; }
+.fw-btn { padding:4px 10px; border-radius:4px; border:1px solid rgba(128,128,128,.4); background:transparent; cursor:pointer; font-size:12px; }
+.fw-btn:hover { background:rgba(128,128,128,.15); }
+.fw-btn[disabled] { opacity:.45; cursor:not-allowed; }
+.fw-tip { font-size:12px; opacity:.75; margin:4px 0 12px; }
+.fw-err { color:#e04; font-size:13px; }
+</style>
+
+<div class="cbi-section">
+  <p class="fw-tip"><%:Installed kernel:%> <strong id="fw-local-kernel">…</strong>
+    &nbsp;|&nbsp; <%:Latest cloud kernel:%> <strong id="fw-cloud-kernel">…</strong></p>
+
+  <div class="fw-bar" id="fw-bar"><i></i><span></span></div>
+  <div id="fw-msg" class="fw-tip"></div>
+  <table class="fw-table" id="fw-table">
+    <thead><tr>
+      <th><%:Version%></th><th><%:Kernel%></th><th><%:Published%></th><th><%:Image%></th><th><%:Action%></th>
+    </tr></thead>
+    <tbody><tr><td colspan="5"><%:Loading…%></td></tr></tbody>
+  </table>
+
+  <p class="fw-tip">
+    <label><input type="checkbox" id="fw-keep"> <%:Keep configuration when flashing%></label>
+    <button class="fw-btn" id="fw-flash" disabled style="margin-left:10px"><%:Flash downloaded image%></button>
+  </p>
+</div>
+
+<script type="text/javascript">
+(function(){
+  var elTable = document.getElementById('fw-table').querySelector('tbody');
+  var elBar = document.getElementById('fw-bar');
+  var elBarI = elBar.querySelector('i');
+  var elBarS = elBar.querySelector('span');
+  var elMsg = document.getElementById('fw-msg');
+  var elFlash = document.getElementById('fw-flash');
+  var localK = document.getElementById('fw-local-kernel');
+  var cloudK = document.getElementById('fw-cloud-kernel');
+  var state = { done:false, url:'' };
+
+  function api(qs){
+    return fetch('<%=url('admin/system/fwindex/api')%>?' + qs, {credentials:'same-origin'})
+      .then(function(r){ return r.json(); });
+  }
+
+  function fmtSize(b){
+    if(!b) return '';
+    b = Number(b);
+    if(b > 1073741824) return (b/1073741824).toFixed(2)+' GB';
+    if(b > 1048576) return (b/1048576).toFixed(0)+' MB';
+    return (b/1024).toFixed(0)+' KB';
+  }
+
+  function render(data){
+    if(!data || !data.releases){ elMsg.innerHTML = '<span class="fw-err">'+
+      ((data && data.error) || 'index.json 读取失败') + '</span>'; return; }
+    elTable.innerHTML = '';
+    var list = data.releases.slice().sort(function(a,b){
+      return (b.tag||'').localeCompare(a.tag||'');
+    });
+    if(list.length && list[0].kernel) cloudK.textContent = list[0].kernel;
+    list.forEach(function(rel){
+      var tr = document.createElement('tr');
+      var kern = rel.kernel || '—';
+      var date = (rel.published||'').substring(0,10);
+      var imgs = (rel.assets||[]);
+      var sel = '<select class="fw-sel" style="max-width:340px">';
+      imgs.forEach(function(a){
+        sel += '<option value="'+a.url+'" data-size="'+a.size+'">'+a.name+' ('+fmtSize(a.size)+')</option>';
+      });
+      sel += '</select>';
+      tr.innerHTML = '<td>'+rel.tag+'</td><td>'+kern+'</td><td>'+date+'</td><td>'+sel+'</td>' +
+        '<td><button class="fw-btn fw-dl">下载</button></td>';
+      elTable.appendChild(tr);
+    });
+    bind();
+  }
+
+  function bind(){
+    var rows = elTable.querySelectorAll('tr');
+    Array.prototype.forEach.call(rows, function(tr){
+      var btn = tr.querySelector('.fw-dl');
+      if(!btn) return;
+      btn.addEventListener('click', function(){
+        var sel = tr.querySelector('.fw-sel');
+        var url = sel && sel.value;
+        if(!url) return;
+        btn.disabled = true;
+        elMsg.textContent = '开始下载…';
+        elBar.style.display = 'block';
+        elBarI.style.width = '0%';
+        elBarS.textContent = '0%';
+        api('action=start&url=' + encodeURIComponent(url)).then(function(r){
+          if(!r.ok){ elMsg.innerHTML = '<span class="fw-err">'+r.error+'</span>'; btn.disabled = false; return; }
+          state.url = url;
+          poll();
+        });
+      });
+    });
+  }
+
+  function poll(){
+    api('action=status').then(function(s){
+      elBar.style.display = 'block';
+      var pct = s.percent || 0;
+      elBarI.style.width = pct + '%';
+      elBarS.textContent = pct + '%' + (s.speed ? '  ' + s.speed : '') + (s.size ? '  (' + fmtSize(s.size) + ')' : '');
+      if(s.done && pct >= 100){
+        elMsg.textContent = '下载完成，可以刷写了';
+        elFlash.disabled = false;
+        return;
+      }
+      setTimeout(poll, 1200);
+    }).catch(function(){ setTimeout(poll, 2000); });
+  }
+
+  elFlash.addEventListener('click', function(){
+    var keep = document.getElementById('fw-keep').checked ? '1' : '0';
+    if(!confirm('确认刷写？设备将重启' + (keep === '1' ? '（保留配置）' : '（不保留配置）')) return;
+    api('action=flash&keep=' + keep).then(function(r){
+      if(!r.ok){ elMsg.innerHTML = '<span class="fw-err">'+r.error+'</span>'; return; }
+      elMsg.textContent = '已开始刷写，设备即将重启…';
+    });
+  });
+
+  api('action=list').then(function(d){
+    if(d && d.kernel) localK.textContent = d.kernel;
+    render(d);
+  }).catch(function(e){
+    elMsg.innerHTML = '<span class="fw-err">读取失败: '+e+'</span>';
+  });
+})();
+</script>
+<%+footer%>

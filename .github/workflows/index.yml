@@ -1,0 +1,85 @@
+name: 生成固件索引 index.json
+
+# 手动或定时运行；不会影响现有编译流程
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 3 * * *'   # 每天 11:30（北京时间）重建一次索引
+
+env:
+  TZ: Asia/Shanghai
+  REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
+
+jobs:
+  build-index:
+    runs-on: ubuntu-latest
+    name: 生成 index.json
+    steps:
+      - name: 安装依赖
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y jq curl
+
+      - name: 生成索引
+        run: |
+          set -euo pipefail
+          OUT=index.json
+          echo '{"updated":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","releases":[' > "$OUT"
+          first=1
+
+          # 取全部 release（最多 100 个），跳过 Update-* 与草稿
+          curl -s -H "Authorization: token $REPO_TOKEN" \
+               "https://api.github.com/repos/${{ github.repository }}/releases?per_page=100" > releases.json
+
+          current_source="${SOURCE_FILTER:-}"
+
+          jq -c '.[] | select(.draft==false) | select(.tag_name|startswith("Update-")|not)' releases.json |
+          while IFS= read -r rel; do
+            tag=$(echo "$rel" | jq -r '.tag_name')
+            published=$(echo "$rel" | jq -r '.published_at // .created_at')
+            name=$(echo "$rel" | jq -r '.name // ""')
+
+            # 找该 release 的 manifest 资产
+            manifest_url=$(echo "$rel" | jq -r '.assets[]? | select(.name|endswith(".manifest")) | .browser_download_url' | head -1)
+            kernel=""
+            if [ -n "$manifest_url" ]; then
+              kernel=$(curl -sfL --max-time 40 "$manifest_url" | awk '/^kernel - /{print $3}' | head -1)
+            fi
+
+            # 镜像资产清单（名称 + 大小 + 下载地址）
+            assets=$(echo "$rel" | jq -c '[.assets[]? | select(.name|endswith(".img.gz")) | {name, size, url: .browser_download_url}]')
+
+            entry=$(jq -nc \
+              --arg tag "$tag" \
+              --arg name "$name" \
+              --arg published "$published" \
+              --arg kernel "$kernel" \
+              --argjson assets "$assets" \
+              '{tag:$tag, name:$name, published:$published, kernel:$kernel, assets:$assets}')
+
+            if [ "$first" -eq 1 ]; then first=0; else echo ',' >> "$OUT"; fi
+            printf '%s' "$entry" >> "$OUT"
+          done
+
+          echo ']}' >> "$OUT"
+          python3 -c "import json;d=json.load(open('index.json'));print('release 数:',len(d['releases']))"
+          ls -l index.json
+
+      - name: 上传到 Update-x86（覆盖 index.json）
+        run: |
+          set -euo pipefail
+          API="https://api.github.com/repos/${{ github.repository }}/releases/tags/Update-x86"
+          # 删除旧的 index.json 资产（如果存在）
+          old_id=$(curl -s -H "Authorization: token $REPO_TOKEN" "$API" | jq -r '.assets[]? | select(.name=="index.json") | .id' | head -1)
+          if [ -n "${old_id:-}" ]; then
+            curl -s -X DELETE -H "Authorization: token $REPO_TOKEN" \
+              "https://api.github.com/repos/${{ github.repository }}/releases/assets/${old_id}"
+          fi
+          # 用 release uploads 接口上传（覆盖同名）
+          upload_url=$(curl -s -H "Authorization: token $REPO_TOKEN" "$API" \
+            | jq -r '.upload_url' | sed 's/{?name,label}//')
+          curl -s -f -X POST -H "Authorization: token $REPO_TOKEN" \
+               -H "Content-Type: application/json" \
+               --data-binary @index.json \
+               "${upload_url}?name=index.json" > /dev/null
+          echo "✅ index.json 已更新"

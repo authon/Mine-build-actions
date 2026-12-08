@@ -218,8 +218,12 @@ do
             _uf:close()
         end
         local _url = "https://github.com/authon/Mine-build-actions/releases/download/Update-x86/index.json"
-        if _px ~= "" then _url = _px .. "/" .. _url end
-        os.execute(string.format("curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null && mv %s.tmp %s", _ck_cache, _url, _ck_cache, _ck_cache))
+        -- 先直连，失败才走代理
+        os.execute(string.format("curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null", _ck_cache, _url))
+        if _px ~= "" then
+            os.execute(string.format("[ -s %s.tmp ] || curl -fsSL --max-time 20 -o %s.tmp '%s/%s' 2>/dev/null", _ck_cache, _ck_cache, _px, _url))
+        end
+        os.execute(string.format("[ -s %s.tmp ] && mv %s.tmp %s", _ck_cache, _ck_cache, _ck_cache))
     end
     local _f = io.open(_ck_cache, "r")
     if _f then

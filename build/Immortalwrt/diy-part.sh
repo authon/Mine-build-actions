@@ -190,6 +190,67 @@ if [ "${ZASHBOARD_PANEL}" = "1" ]; then
     fi
 fi
 
+
+# ======================== 在线更新页显示"云端固件内核版本"（B 方案）========================
+# 做法：不覆盖 feed 里的 autoupdate.lua，只在其 "return m" 之前注入一段代码，
+#       注入的代码会读取 Update-x86 的 index.json 并取最新版本的内核号，缓存 10 分钟。
+# 回退：把 CLOUD_KERNEL_INJECT 改成 0，或 revert 本段提交
+export CLOUD_KERNEL_INJECT="${CLOUD_KERNEL_INJECT:-1}"
+
+if [ "${CLOUD_KERNEL_INJECT}" = "1" ]; then
+    echo -e "\033[32m===== 给在线更新页注入云端内核版本 =====\033[0m"
+    AU_LUA="$(find "${HOME_PATH}/package" "${HOME_PATH}/feeds" -path '*autoupdate*model/cbi/autoupdate/autoupdate.lua' 2>/dev/null | head -1)"
+    if [ -n "${AU_LUA}" ] && ! grep -q 'CLOUD_KERNEL_INJECT' "${AU_LUA}"; then
+        cat > /tmp/au_inject.lua <<'LUAEOF'
+-- CLOUD_KERNEL_INJECT: 云端固件内核版本（读取 Update-x86 的 index.json，缓存 10 分钟）
+local _ck_cache = "/tmp/autoupdate_cloud_kernel"
+local _ck_val = "—"
+do
+    local _fresh = luci.sys.exec("[ -f " .. _ck_cache .. " ] && [ $(( $(date +%s) - $(date -r " .. _ck_cache .. " +%s) )) -lt 600 ] && echo 1 2>/dev/null")
+    if not (_fresh or ""):match("1") then
+        local _px = ""
+        local _uf = io.open("/etc/openwrt_update", "r")
+        if _uf then
+            for _line in _uf:lines() do
+                local _v = _line:match('^GITHUB_PROXY="(.*)"')
+                if _v then _px = _v end
+            end
+            _uf:close()
+        end
+        local _url = "https://github.com/authon/Mine-build-actions/releases/download/Update-x86/index.json"
+        if _px ~= "" then _url = _px .. "/" .. _url end
+        os.execute(string.format("curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null && mv %s.tmp %s", _ck_cache, _url, _ck_cache, _ck_cache))
+    end
+    local _f = io.open(_ck_cache, "r")
+    if _f then
+        local _body = _f:read("*a") or ""
+        _f:close()
+        local _list = {}
+        for _k in _body:gmatch('"kernel"%s*:%s*"([^"]+)"') do _list[#_list + 1] = _k end
+        if #_list > 0 then
+            table.sort(_list, function(a, b) return a > b end)
+            _ck_val = _list[1]
+        end
+    end
+end
+local _ck_row = s:option(DummyValue, "_cloud_kernel", translate("Cloud kernel version"))
+_ck_row.value = _ck_val
+_ck_row.description = translate("Kernel of the latest cloud firmware (from index.json)")
+
+LUAEOF
+        awk -v inject="/tmp/au_inject.lua" '
+            /^return m$/ {
+                while ((getline line < inject) > 0) print line
+                close(inject)
+            }
+            { print }
+        ' "${AU_LUA}" > "${AU_LUA}.new" && mv "${AU_LUA}.new" "${AU_LUA}"
+        echo "  ✅ 已注入云端内核版本显示: ${AU_LUA}"
+    else
+        echo "  ⚠️ 未找到 autoupdate.lua 或已注入过，跳过"
+    fi
+fi
+
 # 整理固件包时候,删除您不想要的固件或者文件,让它不需要上传到Actions空间(根据编译机型变化,自行调整删除名称)
 cat >"$CLEAR_PATH" <<-EOF
 packages

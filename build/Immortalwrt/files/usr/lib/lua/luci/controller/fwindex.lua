@@ -24,23 +24,46 @@ local function proxy()
 	return p
 end
 
+local function fresh(path, ttl)
+	local st = fs.stat(path, "mtime")
+	return st and (os.time() - st) < ttl
+end
+
+local function read_all(path)
+	if not fs.access(path) then return nil end
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local t = f:read("*a")
+	f:close()
+	return t
+end
+
+-- 先直连，直连失败才走代理
 local function fetch_index()
-	local ok = false
-	if fs.access(CACHE) then
-		local m = fs.stat(CACHE, "mtime")
-		if m and (os.time() - m) < TTL then ok = true end
+	if fresh(CACHE, TTL) then return read_all(CACHE) end
+
+	local tmp = CACHE .. ".tmp"
+	sh("rm -f " .. tmp)
+
+	-- 1) 直连
+	sh(string.format("curl -fsSL --max-time 15 -o %s '%s' 2>/dev/null", tmp, INDEX_URL))
+	if fs.access(tmp) and fresh(tmp, 60) then
+		sh("mv " .. tmp .. " " .. CACHE)
+		return read_all(CACHE)
 	end
-	if not ok then
-		local px = proxy()
-		local url = INDEX_URL
-		if px ~= "" then url = px .. "/" .. INDEX_URL end
-		sh(string.format("curl -fsSL --max-time 25 -o %s.tmp '%s' && mv %s.tmp %s", CACHE, url, CACHE, CACHE))
+
+	-- 2) 直连失败，走代理
+	local px = proxy()
+	if px ~= "" then
+		sh(string.format("curl -fsSL --max-time 20 -o %s '%s/%s' 2>/dev/null", tmp, px, INDEX_URL))
+		if fs.access(tmp) and fresh(tmp, 60) then
+			sh("mv " .. tmp .. " " .. CACHE)
+			return read_all(CACHE)
+		end
 	end
-	if fs.access(CACHE) then
-		local f = io.open(CACHE, "r")
-		if f then local t = f:read("*a"); f:close(); return t end
-	end
-	return nil
+
+	-- 3) 都失败，回退到旧缓存（若有）
+	return read_all(CACHE)
 end
 
 local function installed_kernel()

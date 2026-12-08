@@ -38,7 +38,7 @@ jobs:
 
             kernel=""
             if [ -n "$manifest_url" ]; then
-              kernel=$(curl -sfL --max-time 40 "$manifest_url" | awk '/^kernel - /{print $3}' | head -1)
+              kernel=$(curl -sfL --max-time 40 "$manifest_url" | awk '/^kernel - /{print $3}' | head -1 | cut -d'~' -f1)
             fi
 
             assets=$(echo "$rel" | jq -c '[.assets[]? | select(.name | endswith(".img.gz")) | {name: .name, size: .size, url: .browser_download_url}]')

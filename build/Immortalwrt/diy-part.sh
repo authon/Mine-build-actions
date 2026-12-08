@@ -143,6 +143,53 @@ grep -rl '"管理权"' . | xargs -r sed -i 's?"管理权"?"改密码"?g'
 grep -rl '"带宽监控"' . | xargs -r sed -i 's?"带宽监控"?"监控"?g'
 
 
+
+# ======================== 用最新版 Zashboard 面板替换 OpenClash 内置面板（离线中文字体）========================
+# 说明：
+#   1=启用（默认），0=关闭（保留 OpenClash 包内原版面板）
+#   ZASHBOARD_TAG：latest=每次编译取最新版；也可填固定版本如 v3.30.0，便于复现
+#   字体：dist-sarasa-only（更纱黑体，离线可用的中文字体，约 5MB）
+#   回退：把 ZASHBOARD_PANEL 改成 0，或 revert 本段提交
+export ZASHBOARD_PANEL="${ZASHBOARD_PANEL:-1}"
+export ZASHBOARD_TAG="${ZASHBOARD_TAG:-latest}"
+
+if [ "${ZASHBOARD_PANEL}" = "1" ]; then
+    echo -e "\033[32m===== 更新 OpenClash 的 Zashboard 面板（离线中文字体）=====\033[0m"
+    ZASH_PKG_DIR="$(find "${HOME_PATH}/package" "${HOME_PATH}/feeds" -maxdepth 8 -type d \
+        -path '*openclash*/root/usr/share/openclash/ui/zashboard' 2>/dev/null | head -1)"
+    if [ -n "${ZASH_PKG_DIR}" ]; then
+        if [ "${ZASHBOARD_TAG}" = "latest" ]; then
+            ZASH_URL="https://github.com/Zephyruso/zashboard/releases/latest/download/dist-sarasa-only.zip"
+        else
+            ZASH_URL="https://github.com/Zephyruso/zashboard/releases/download/${ZASHBOARD_TAG}/dist-sarasa-only.zip"
+        fi
+        ZASH_ZIP="/tmp/zashboard.zip"
+        ZASH_TMP="/tmp/zashboard_ext"
+        echo "  原面板目录: ${ZASH_PKG_DIR}"
+        echo "  下载源: ${ZASH_URL}"
+        if curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "${ZASH_ZIP}" "${ZASH_URL}"; then
+            rm -rf "${ZASH_TMP}" && mkdir -p "${ZASH_TMP}"
+            if unzip -q -o "${ZASH_ZIP}" -d "${ZASH_TMP}"; then
+                ZASH_SRC="$(find "${ZASH_TMP}" -maxdepth 2 -name index.html -printf '%h\n' 2>/dev/null | head -1)"
+                if [ -n "${ZASH_SRC}" ] && [ -s "${ZASH_SRC}/index.html" ]; then
+                    find "${ZASH_PKG_DIR}" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
+                    cp -a "${ZASH_SRC}/." "${ZASH_PKG_DIR}/"
+                    ZASH_FONTS="$(find "${ZASH_PKG_DIR}" -iname '*.woff2' -o -iname '*.ttf' -o -iname '*.woff' 2>/dev/null | wc -l)"
+                    echo "  ✅ Zashboard 面板已替换（字体文件 ${ZASH_FONTS} 个）"
+                else
+                    echo "  ⚠️ 未找到 index.html，保留原面板"
+                fi
+            else
+                echo "  ⚠️ 解压失败，保留原面板"
+            fi
+        else
+            echo "  ⚠️ 下载失败，保留 OpenClash 包内原版面板"
+        fi
+    else
+        echo "  ⚠️ 未找到 OpenClash 的 zashboard 目录，跳过"
+    fi
+fi
+
 # 整理固件包时候,删除您不想要的固件或者文件,让它不需要上传到Actions空间(根据编译机型变化,自行调整删除名称)
 cat >"$CLEAR_PATH" <<-EOF
 packages

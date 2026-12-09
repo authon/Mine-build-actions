@@ -151,10 +151,10 @@ function api()
 			http.write_json({ ok = false, error = "没有已下载的固件" })
 			return
 		end
-		local keep = http.formvalue("keep")
-		local args = "-F"
-		if keep ~= "1" then args = args .. " -n" end
-		os.execute(string.format("(sleep 1; sysupgrade %s %s > /tmp/fwupdate_flash.log 2>&1) >/dev/null 2>&1 &", args, DL))
+		-- 固定保留配置升级（与「在线更新」页一致），不使用 -n / -F
+		-- 固件位于 /tmp（tmpfs），重启后自动清空，无需额外清理
+		os.execute(string.format(
+			"( sleep 2; sysupgrade %s > /tmp/fwupdate_flash.log 2>&1 ) >/dev/null 2>&1 &", DL))
 		http.prepare_content("application/json")
 		http.write_json({ ok = true })
 		return

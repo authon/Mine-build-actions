@@ -76,8 +76,7 @@ local function dl_status()
 		if f then
 			local txt = f:read("*a") or ""
 			f:close()
-			local p = txt:match("(%d+)%%")
-			if p then pct = tonumber(p) end
+			for p in txt:gmatch("(%d+)%%") do pct = tonumber(p) end
 			local s = txt:match("%%[^%d]-([%d%.]+[KMG]?B?/s)")
 			if s then speed = s end
 			done = txt:match("DONE") ~= nil
@@ -125,11 +124,16 @@ function api()
 		end
 		os.execute(string.format("rm -f %s %s", DL, LOG))
 		local px = proxy()
-		local real = url
-		if px ~= "" then real = px .. "/" .. url end
+		-- 先直连；直连下不下来（文件为空）才走代理
+		local fallback = ""
+		if px ~= "" then
+			fallback = string.format(
+				" ; [ -s %s ] || wget -O %s '%s/%s' >> %s 2>&1",
+				DL, DL, px, url, LOG)
+		end
 		os.execute(string.format(
-			"(wget -O %s '%s' > %s 2>&1 ; echo DONE >> %s) >/dev/null 2>&1 &",
-			DL, real, LOG, LOG))
+			"( wget -O %s '%s' > %s 2>&1%s ; echo DONE >> %s ) >/dev/null 2>&1 &",
+			DL, url, LOG, fallback, LOG))
 		http.prepare_content("application/json")
 		http.write_json({ ok = true })
 		return

@@ -149,7 +149,29 @@
       elBody.innerHTML = '<tr><td colspan="5"><span class="fw-err">读取失败：'+e+'</span></td></tr>';
     });
   }
+  // 页面加载时先恢复下载状态（刷新后仍能看到进度并继续轮询）
+  function resumeDownload(){
+    api('action=status').then(function(s){
+      if(!s) return;
+      var pct = s.percent || 0;
+      var size = s.size || 0;
+      if(pct > 0 || size > 0){
+        elBar.style.display = 'block';
+        elBarI.style.width = pct + '%';
+        elBarS.textContent = pct + '%' + (s.speed ? '  ' + s.speed : '') + (size ? '  (' + fmtSize(size) + ')' : '');
+        if(s.done && pct >= 100){
+          elMsg.textContent = '下载完成，可以刷写了';
+          elFlash.disabled = false;
+        } else {
+          elMsg.textContent = '正在下载中…';
+          poll();
+        }
+      }
+    }).catch(function(){});
+  }
+
   load();
+  resumeDownload();
 })();
 </script>
 <%+footer%>

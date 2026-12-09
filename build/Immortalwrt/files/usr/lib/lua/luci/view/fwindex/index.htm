@@ -31,7 +31,7 @@
 
   <p class="fw-tip">
     <label><input type="checkbox" id="fw-keep" checked> 刷写时保留配置</label>
-    <button class="fw-btn" id="fw-flash" disabled style="margin-left:10px">刷写已下载的固件</button>
+    <span style="margin-left:10px;opacity:.7">同一时间只保留一个已下载固件，下载新的会替换旧的</span>
   </p>
 </div>
 
@@ -43,7 +43,6 @@
   var elBarI = elBar.querySelector('i');
   var elBarS = elBar.querySelector('span');
   var elMsg = document.getElementById('fw-msg');
-  var elFlash = document.getElementById('fw-flash');
   var elLocal = document.getElementById('fw-local-kernel');
   var elCloud = document.getElementById('fw-cloud-kernel');
   var elUpdated = document.getElementById('fw-updated');
@@ -100,22 +99,54 @@
       });
       sel += '</select>';
       var pk = (rel.published||'').substring(0,10);
-      tr.innerHTML = '<td style="white-space:nowrap">'+rel.tag+'</td><td>'+((rel.kernel)||'—')+'</td><td style="white-space:nowrap">'+pk+'</td><td>'+sel+'</td><td><button class="fw-btn fw-dl">下载</button></td>';
+      tr.innerHTML = '<td style="white-space:nowrap">'+rel.tag+'</td><td>'+((rel.kernel)||'—')+'</td><td style="white-space:nowrap">'+pk+'</td><td>'+sel+'</td>' +
+        '<td style="white-space:nowrap"><button class="fw-btn fw-dl">下载</button> <button class="fw-btn fw-fl" style="display:none">刷写固件</button></td>';
       elBody.appendChild(tr);
     });
+    function refreshRowState(current){
+      Array.prototype.forEach.call(elBody.querySelectorAll('tr'), function(tr){
+        var sel = tr.querySelector('.fw-sel');
+        var dl = tr.querySelector('.fw-dl');
+        var fl = tr.querySelector('.fw-fl');
+        if(!sel || !dl || !fl) return;
+        var same = current && sel.value === current;
+        dl.textContent = same ? '已下载' : '下载';
+        dl.disabled = !!same;
+        fl.style.display = same ? '' : 'none';
+        sel.disabled = !!same;
+      });
+    }
+    window.__fwRefreshRows = refreshRowState;
+
     Array.prototype.forEach.call(elBody.querySelectorAll('.fw-dl'), function(btn){
       btn.addEventListener('click', function(){
-        var sel = btn.parentNode.parentNode.querySelector('.fw-sel');
+        var tr = btn.parentNode.parentNode;
+        var sel = tr.querySelector('.fw-sel');
         if(!sel || !sel.value) return;
+        if(state.current && state.current !== sel.value && !confirm('已下载的固件会被替换，继续？')) return;
         btn.disabled = true;
         elMsg.textContent = '正在开始下载…';
         elBar.style.display = 'block';
+        elBarI.style.width = '0%';
+        elBarS.textContent = '0%';
         api('action=start&url=' + encodeURIComponent(sel.value)).then(function(r){
           if(!r.ok){ elMsg.innerHTML = '<span class="fw-err">'+r.error+'</span>'; btn.disabled = false; return; }
+          state.current = sel.value;
           poll();
         });
       });
     });
+    Array.prototype.forEach.call(elBody.querySelectorAll('.fw-fl'), function(btn){
+      btn.addEventListener('click', function(){
+        var keep = document.getElementById('fw-keep').checked ? '1' : '0';
+        if(!confirm('确认刷写？设备随后重启' + (keep === '1' ? '（保留配置）' : '（不保留配置）'))) return;
+        api('action=flash&keep=' + keep).then(function(r){
+          if(!r.ok){ elMsg.innerHTML = '<span class="fw-err">'+r.error+'</span>'; return; }
+          elMsg.textContent = '已开始刷写，设备即将重启…';
+        });
+      });
+    });
+    if(window.__fwRefreshRows) window.__fwRefreshRows(state.current);
     return true;
   }
   function poll(){
@@ -124,9 +155,10 @@
       var pct = s.percent || 0;
       elBarI.style.width = pct + '%';
       elBarS.textContent = pct + '%' + (s.speed? '  '+s.speed : '') + (s.size? '  ('+fmtSize(s.size)+')' : '');
+      if(s.current) state.current = s.current;
       if(s.done && pct >= 100){
         elMsg.textContent = '下载完成，可以刷写了';
-        elFlash.disabled = false;
+        if(window.__fwRefreshRows) window.__fwRefreshRows(state.current);
         return;
       }
       setTimeout(poll, 1200);
@@ -159,9 +191,10 @@
         elBar.style.display = 'block';
         elBarI.style.width = pct + '%';
         elBarS.textContent = pct + '%' + (s.speed ? '  ' + s.speed : '') + (size ? '  (' + fmtSize(size) + ')' : '');
+        if(s.current) state.current = s.current;
+        if(window.__fwRefreshRows) window.__fwRefreshRows(state.current);
         if(s.done && pct >= 100){
           elMsg.textContent = '下载完成，可以刷写了';
-          elFlash.disabled = false;
         } else {
           elMsg.textContent = '正在下载中…';
           poll();

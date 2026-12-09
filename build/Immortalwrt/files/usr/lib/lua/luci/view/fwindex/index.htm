@@ -47,6 +47,7 @@
   var elCloud = document.getElementById('fw-cloud-kernel');
   var elUpdated = document.getElementById('fw-updated');
   var tries = 0;
+  var state = { done: false, url: "", current: "" };
 
   function api(qs){
     return fetch(API + '?' + qs, {credentials:'same-origin'}).then(function(r){ return r.json(); });

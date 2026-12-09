@@ -85,7 +85,11 @@ local function dl_status()
 	local size = 0
 	local st = fs.access(DL) and fs.stat(DL)
 	if st then size = st.size or 0 end
-	return { percent = pct, speed = speed, done = done, size = size }
+	local cur = ""
+	local mf = io.open("/tmp/fwupdate.meta", "r")
+	if mf then cur = (mf:read("*a") or ""):gsub("%s+$", "") mf:close() end
+	if not fs.access(DL) then cur = "" end
+	return { percent = pct, speed = speed, done = done, size = size, current = cur }
 end
 
 function index()
@@ -123,6 +127,8 @@ function api()
 			return
 		end
 		os.execute(string.format("rm -f %s %s", DL, LOG))
+		local mf = io.open("/tmp/fwupdate.meta", "w")
+		if mf then mf:write(url) mf:close() end
 		local px = proxy()
 		-- 先直连；直连下不下来（文件为空）才走代理
 		local fallback = ""

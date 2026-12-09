@@ -240,6 +240,9 @@ end
 local _ck_row = s:option(DummyValue, "_cloud_kernel", translate("Cloud kernel version"))
 _ck_row.value = _ck_val
 _ck_row.description = translate("Kernel of the latest cloud firmware (from index.json)")
+local _fw_link = s:option(DummyValue, "_fw_repo_link", translate("More firmwares"))
+_fw_link.value = ""
+_fw_link.description = '<a class="cbi-button cbi-button-apply" href="' .. luci.dispatcher.build_url("admin", "system", "fwindex") .. '" target="_blank">打开固件仓库（可选历史版本 / 看下载进度）</a>'
 
 LUAEOF
         awk -v inject="/tmp/au_inject.lua" '

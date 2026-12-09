@@ -132,7 +132,7 @@ function api()
 				DL, DL, px, url, LOG)
 		end
 		os.execute(string.format(
-			"( wget -O %s '%s' > %s 2>&1%s ; echo DONE >> %s ) >/dev/null 2>&1 &",
+			"setsid sh -c \"wget -O %s '%s' >> %s 2>&1%s ; echo DONE >> %s\" >/dev/null 2>&1 </dev/null &",
 			DL, url, LOG, fallback, LOG))
 		http.prepare_content("application/json")
 		http.write_json({ ok = true })
@@ -151,10 +151,12 @@ function api()
 			http.write_json({ ok = false, error = "没有已下载的固件" })
 			return
 		end
-		-- 固定保留配置升级（与「在线更新」页一致），不使用 -n / -F
-		-- 固件位于 /tmp（tmpfs），重启后自动清空，无需额外清理
+		-- 默认保留配置；取消勾选则用 -n 不保留
+		local keep = http.formvalue("keep")
+		local args = ""
+		if keep ~= "1" then args = " -n" end
 		os.execute(string.format(
-			"( sleep 2; sysupgrade %s > /tmp/fwupdate_flash.log 2>&1 ) >/dev/null 2>&1 &", DL))
+			"setsid sh -c 'sleep 2; sysupgrade%s %s' >/tmp/fwupdate_flash.log 2>&1 </dev/null &", args, DL))
 		http.prepare_content("application/json")
 		http.write_json({ ok = true })
 		return

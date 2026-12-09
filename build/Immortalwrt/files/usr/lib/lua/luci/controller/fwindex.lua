@@ -1,8 +1,9 @@
 module("luci.controller.fwindex", package.seeall)
 
 local http = require "luci.http"
-local sys = require "luci.sys"
+local jsonc = require "luci.jsonc"
 local fs = require "nixio.fs"
+local sys = require "luci.sys"
 
 local INDEX_URL = "https://github.com/authon/Mine-build-actions/releases/download/Update-x86/index.json"
 local CACHE = "/tmp/fwindex.json"
@@ -18,61 +19,58 @@ local function sh(cmd)
 	return r
 end
 
+local function trim(s)
+	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
 local function proxy()
-	local p = sh([[awk -F'=' '/^GITHUB_PROXY=/ {gsub(/"/,"",$2); print $2}' /etc/openwrt_update 2>/dev/null]])
-	p = (p or ""):gsub("%s+$", "")
-	return p
+	return trim(sh([[awk -F'=' '/^GITHUB_PROXY=/ {gsub(/"/,"",$2); print $2}' /etc/openwrt_update 2>/dev/null]]))
 end
 
-local function fresh(path, ttl)
-	local st = fs.stat(path, "mtime")
-	return st and (os.time() - st) < ttl
+local function cache_age()
+	local st = fs.stat(CACHE, "mtime")
+	if not st then return nil end
+	return os.time() - st
 end
 
-local function read_all(path)
-	if not fs.access(path) then return nil end
-	local f = io.open(path, "r")
+-- 后台刷新缓存（不阻塞页面请求）
+local function spawn_refresh()
+	local age = cache_age()
+	if age and age < TTL then return end
+	-- 防止并发刷新
+	if fs.access(CACHE .. ".lock") then
+		local lk = fs.stat(CACHE .. ".lock", "mtime")
+		if lk and (os.time() - lk) < 60 then return end
+	end
+	os.execute("touch " .. CACHE .. ".lock")
+	local px = proxy()
+	local direct = string.format(
+		"curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null", CACHE, INDEX_URL)
+	local viaproxy = ""
+	if px ~= "" then
+		viaproxy = string.format(
+			" ; [ -s %s.tmp ] || curl -fsSL --max-time 20 -o %s.tmp '%s/%s' 2>/dev/null",
+			CACHE, CACHE, px, INDEX_URL)
+	end
+	os.execute(string.format(
+		"( %s%s ; [ -s %s.tmp ] && mv %s.tmp %s ; rm -f %s.lock ) >/dev/null 2>&1 &",
+		direct, viaproxy, CACHE, CACHE, CACHE, CACHE))
+end
+
+local function load_index()
+	if not fs.access(CACHE) then return nil end
+	local f = io.open(CACHE, "r")
 	if not f then return nil end
 	local t = f:read("*a")
 	f:close()
-	return t
-end
-
--- 先直连，直连失败才走代理
-local function fetch_index()
-	if fresh(CACHE, TTL) then return read_all(CACHE) end
-
-	local tmp = CACHE .. ".tmp"
-	sh("rm -f " .. tmp)
-
-	-- 1) 直连
-	sh(string.format("curl -fsSL --max-time 15 -o %s '%s' 2>/dev/null", tmp, INDEX_URL))
-	if fs.access(tmp) and fresh(tmp, 60) then
-		sh("mv " .. tmp .. " " .. CACHE)
-		return read_all(CACHE)
-	end
-
-	-- 2) 直连失败，走代理
-	local px = proxy()
-	if px ~= "" then
-		sh(string.format("curl -fsSL --max-time 20 -o %s '%s/%s' 2>/dev/null", tmp, px, INDEX_URL))
-		if fs.access(tmp) and fresh(tmp, 60) then
-			sh("mv " .. tmp .. " " .. CACHE)
-			return read_all(CACHE)
-		end
-	end
-
-	-- 3) 都失败，回退到旧缓存（若有）
-	return read_all(CACHE)
-end
-
-local function installed_kernel()
-	local r = sh("uname -r")
-	return (r or ""):gsub("%s+$", "")
+	if not t or t == "" then return nil end
+	local obj = jsonc.parse(t)
+	if type(obj) ~= "table" or type(obj.releases) ~= "table" then return nil end
+	return obj
 end
 
 local function dl_status()
-	local pct, speed, done, size = 0, "", false, ""
+	local pct, speed, done = 0, "", false
 	if fs.access(LOG) then
 		local f = io.open(LOG, "r")
 		if f then
@@ -82,73 +80,79 @@ local function dl_status()
 			if p then pct = tonumber(p) end
 			local s = txt:match("%%[^%d]-([%d%.]+[KMG]?B?/s)")
 			if s then speed = s end
-			done = txt:match("saved") ~= nil or txt:match("100%%") ~= nil
+			done = txt:match("DONE") ~= nil
 		end
 	end
-	if fs.access(DL) then
-		local st = fs.stat(DL)
-		if st then size = tostring(st.size) end
-	end
-	if not fs.access(LOG) then done = false end
+	local size = 0
+	local st = fs.access(DL) and fs.stat(DL)
+	if st then size = st.size or 0 end
 	return { percent = pct, speed = speed, done = done, size = size }
 end
 
-local function clear_dl()
-	sh(string.format("rm -f %s %s %s.tmp", DL, LOG, DL))
-end
-
 function index()
-	entry({"admin", "system", "fwindex"}, template("fwindex/index"), _("Firmware Repo"), 90).dependent = false
+	entry({"admin", "system", "fwindex"}, template("fwindex/index"), "固件仓库", 91).dependent = false
 	entry({"admin", "system", "fwindex", "api"}, call("api")).leaf = true
 end
 
 function api()
-	http.prepare_content("application/json")
 	local action = http.formvalue("action") or "list"
 
 	if action == "list" then
-		local t = fetch_index()
-		if not t then
-			http.write_json({ ok = false, error = "index.json 获取失败（检查网络或代理）", kernel = installed_kernel() })
-			return
-		end
-		http.write_raw(t:sub(1, 1) == "{" and t or '{"ok":false}')
+		spawn_refresh()
+		local obj = load_index()
+		local out = {
+			ok = obj ~= nil,
+			kernel = trim(sys.exec("uname -r")),
+			age = cache_age(),
+			refreshing = (obj == nil),
+			releases = (obj and obj.releases) or {},
+			updated = (obj and obj.updated) or "",
+		}
+		http.prepare_content("application/json")
+		http.write_json(out)
 		return
 	end
 
 	if action == "start" then
 		local url = http.formvalue("url") or ""
-		-- 只允许本项目 GitHub 的固件地址，防止被当成任意下载器
 		if not url:match("^https://github%.com/authon/Mine%-build%-actions/releases/download/") then
+			http.prepare_content("application/json")
 			http.write_json({ ok = false, error = "非法下载地址" })
 			return
 		end
-		clear_dl()
+		os.execute(string.format("rm -f %s %s", DL, LOG))
 		local px = proxy()
 		local real = url
 		if px ~= "" then real = px .. "/" .. url end
-		sh(string.format("(wget -O %s '%s' > %s 2>&1; echo DONE >> %s) &", DL, real, LOG, LOG))
+		os.execute(string.format(
+			"(wget -O %s '%s' > %s 2>&1 ; echo DONE >> %s) >/dev/null 2>&1 &",
+			DL, real, LOG, LOG))
+		http.prepare_content("application/json")
 		http.write_json({ ok = true })
 		return
 	end
 
 	if action == "status" then
+		http.prepare_content("application/json")
 		http.write_json(dl_status())
 		return
 	end
 
 	if action == "flash" then
-		local keep = http.formvalue("keep")
 		if not fs.access(DL) then
+			http.prepare_content("application/json")
 			http.write_json({ ok = false, error = "没有已下载的固件" })
 			return
 		end
+		local keep = http.formvalue("keep")
 		local args = "-F"
 		if keep ~= "1" then args = args .. " -n" end
-		sh(string.format("(sleep 1; sysupgrade %s %s > /tmp/fwupdate_flash.log 2>&1) &", args, DL))
+		os.execute(string.format("(sleep 1; sysupgrade %s %s > /tmp/fwupdate_flash.log 2>&1) >/dev/null 2>&1 &", args, DL))
+		http.prepare_content("application/json")
 		http.write_json({ ok = true })
 		return
 	end
 
+	http.prepare_content("application/json")
 	http.write_json({ ok = false, error = "unknown action" })
 end

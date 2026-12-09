@@ -30,7 +30,7 @@
   </table>
 
   <p class="fw-tip">
-    <label><input type="checkbox" id="fw-keep"> 刷写时保留配置</label>
+    <label><input type="checkbox" id="fw-keep" checked> 刷写时保留配置</label>
     <button class="fw-btn" id="fw-flash" disabled style="margin-left:10px">刷写已下载的固件</button>
   </p>
 </div>
@@ -81,10 +81,21 @@
     list.forEach(function(rel){
       var tr = document.createElement('tr');
       var imgs = asArray(rel.assets);
+      // 本机（UEFI + squashfs）优先：squashfs-combined-efi 放最前并默认选中
+      imgs = imgs.slice().sort(function(x, y){
+        function rank(n){
+          n = n || '';
+          if(n.indexOf('squashfs-combined-efi') >= 0) return 0;
+          if(n.indexOf('squashfs-combined') >= 0)     return 1;
+          if(n.indexOf('ext4-combined') >= 0)         return 2;
+          if(n.indexOf('rootfs') >= 0)                return 4;
+          return 3;
+        }
+        return rank(x.name) - rank(y.name);
+      });
       var sel = '<select class="fw-sel" style="max-width:340px">';
       imgs.forEach(function(a){
-        var tag = a.name.indexOf('squashfs-combined-efi') >= 0 ? '【推荐·本机适用】' :
-                  a.name.indexOf('squashfs') >= 0 ? '' : '';
+        var tag = a.name.indexOf('squashfs-combined-efi') >= 0 ? '【推荐·本机适用】' : '';
         sel += '<option value="'+a.url+'" data-size="'+a.size+'">'+a.name+' ('+fmtSize(a.size)+')'+(tag?' '+tag:'')+'</option>';
       });
       sel += '</select>';

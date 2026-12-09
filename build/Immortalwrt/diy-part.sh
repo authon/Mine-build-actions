@@ -203,9 +203,24 @@ if [ "${CLOUD_KERNEL_INJECT}" = "1" ]; then
     if [ -n "${AU_LUA}" ] && ! grep -q 'CLOUD_KERNEL_INJECT' "${AU_LUA}"; then
         cat > /tmp/au_inject.lua <<'LUAEOF'
 -- CLOUD_KERNEL_INJECT: 云端固件内核版本（读取 Update-x86 的 index.json，缓存 10 分钟）
+-- 注意：这里绝不阻塞页面渲染——只在后台刷新，渲染时只读缓存
 local _ck_cache = "/tmp/autoupdate_cloud_kernel"
 local _ck_val = "—"
 do
+    -- 1) 读已有缓存（瞬时）
+    local _f = io.open(_ck_cache, "r")
+    if _f then
+        local _body = _f:read("*a") or ""
+        _f:close()
+        local _list = {}
+        for _k in _body:gmatch('"kernel"%s*:%s*"([^"]+)"') do _list[#_list + 1] = _k end
+        if #_list > 0 then
+            table.sort(_list, function(a, b) return a > b end)
+            _ck_val = _list[1]
+        end
+    end
+
+    -- 2) 缓存过期则【后台】刷新，不等待
     local _fresh = luci.sys.exec("[ -f " .. _ck_cache .. " ] && [ $(( $(date +%s) - $(date -r " .. _ck_cache .. " +%s) )) -lt 600 ] && echo 1 2>/dev/null")
     if not (_fresh or ""):match("1") then
         local _px = ""
@@ -218,23 +233,14 @@ do
             _uf:close()
         end
         local _url = "https://github.com/authon/Mine-build-actions/releases/download/Update-x86/index.json"
-        -- 先直连，失败才走代理
-        os.execute(string.format("curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null", _ck_cache, _url))
+        local _pxpart = ""
         if _px ~= "" then
-            os.execute(string.format("[ -s %s.tmp ] || curl -fsSL --max-time 20 -o %s.tmp '%s/%s' 2>/dev/null", _ck_cache, _ck_cache, _px, _url))
+            _pxpart = string.format(" ; [ -s %s.tmp ] || curl -fsSL --max-time 20 -o %s.tmp '%s/%s' 2>/dev/null", _ck_cache, _ck_cache, _px, _url)
         end
-        os.execute(string.format("[ -s %s.tmp ] && mv %s.tmp %s", _ck_cache, _ck_cache, _ck_cache))
-    end
-    local _f = io.open(_ck_cache, "r")
-    if _f then
-        local _body = _f:read("*a") or ""
-        _f:close()
-        local _list = {}
-        for _k in _body:gmatch('"kernel"%s*:%s*"([^"]+)"') do _list[#_list + 1] = _k end
-        if #_list > 0 then
-            table.sort(_list, function(a, b) return a > b end)
-            _ck_val = _list[1]
-        end
+        os.execute(string.format(
+            "( curl -fsSL --max-time 15 -o %s.tmp '%s' 2>/dev/null%s ; [ -s %s.tmp ] && mv %s.tmp %s ) >/dev/null 2>&1 &",
+            _ck_cache, _url, _pxpart, _ck_cache, _ck_cache, _ck_cache))
+        if _ck_val == "—" then _ck_val = "获取中…（稍后刷新页面）" end
     end
 end
 local _ck_row = s:option(DummyValue, "_cloud_kernel", translate("Cloud kernel version"))

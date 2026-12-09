@@ -30,7 +30,7 @@
   </table>
 
   <p class="fw-tip">
-    <label><input type="checkbox" id="fw-keep" checked> 刷写时保留配置</label>
+    <strong>刷写时固定保留原有配置</strong>（与「在线更新」页一致，不可关闭）
     <button class="fw-btn" id="fw-flash" disabled style="margin-left:10px">刷写已下载的固件</button>
   </p>
 </div>
@@ -133,9 +133,8 @@
     }).catch(function(){ setTimeout(poll, 2000); });
   }
   elFlash.addEventListener('click', function(){
-    var keep = document.getElementById('fw-keep').checked ? '1' : '0';
-    if(!confirm('确认刷写？设备将重启' + (keep === '1' ? '（保留配置）' : '（不保留配置）'))) return;
-    api('action=flash&keep=' + keep).then(function(r){
+    if(!confirm('确认刷写？将以【保留配置】方式升级，设备随后重启')) return;
+    api('action=flash').then(function(r){
       if(!r.ok){ elMsg.innerHTML = '<span class="fw-err">'+r.error+'</span>'; return; }
       elMsg.textContent = '已开始刷写，设备即将重启…';
     });

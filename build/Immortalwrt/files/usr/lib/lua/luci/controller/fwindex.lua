@@ -105,9 +105,12 @@ function api()
 			kernel = trim(sys.exec("uname -r")),
 			age = cache_age(),
 			refreshing = (obj == nil),
-			releases = (obj and obj.releases) or {},
 			updated = (obj and obj.updated) or "",
 		}
+		-- 只在确实有数据时才带 releases，避免空表被序列化成 {} 让前端当数组用
+		if obj and type(obj.releases) == "table" then
+			out.releases = obj.releases
+		end
 		http.prepare_content("application/json")
 		http.write_json(out)
 		return

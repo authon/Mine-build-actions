@@ -119,6 +119,14 @@ function api()
 		return
 	end
 
+	if action == "refresh" then
+		-- 强制刷新：删掉缓存后由前端再取一次（后台下载，不阻塞）
+		os.execute("rm -f /tmp/fwindex.json")
+		http.prepare_content("application/json")
+		http.write_json({ ok = true })
+		return
+	end
+
 	if action == "start" then
 		local url = http.formvalue("url") or ""
 		if not url:match("^https://github%.com/authon/Mine%-build%-actions/releases/download/") then

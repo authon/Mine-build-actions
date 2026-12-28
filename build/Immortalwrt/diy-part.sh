@@ -67,6 +67,11 @@ else
     echo "⚠️ 未找到官方 feeds/packages/net/shadowsocks-rust，请检查 feeds 是否更新"
 fi
 
+# feeds install -a 时 passwall_packages（feeds 第一条）会先占掉 shadowsocks-rust 这个包名，
+# 官方 feeds/packages 的那份（带 vendor tarball）因此不会被安装；
+# 删掉 passwall 的副本后，显式从 packages feed 安装官方 shadowsocks-rust（1.24.0，带 vendor）
+./scripts/feeds install -f -p packages shadowsocks-rust || echo "⚠️ 官方 shadowsocks-rust 安装失败，请检查 packages feed"
+
 # ======================== 强制写入编译配置（无需手动勾选）========================
 #echo -e "\033[32m===== 强制勾选passwall到.config =====\033[0m"
 #CONFIG_FILE="${HOME_PATH}/.config"

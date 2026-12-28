@@ -33,7 +33,7 @@ cd "${HOME_PATH}" || exit 0
 ./scripts/feeds install -a
 
 # 3. 删除Immortalwrt自带的冲突核心库（关键：解决版本冲突）
-rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocks-rust,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls} 2>/dev/null
+rm -rf feeds/packages/net/{xray-core,v2ray-geodata,sing-box,chinadns-ng,dns2socks,hysteria,ipt2socks,microsocks,naiveproxy,shadowsocks-libev,shadowsocksr-libev,simple-obfs,tcping,trojan-plus,tuic-client,v2ray-plugin,xray-plugin,geoview,shadow-tls} 2>/dev/null
 echo "✅ 已删除自带冲突核心库"
 
 # 4. 删除过时的luci-app-passwall（避免版本覆盖）
@@ -52,6 +52,20 @@ echo -e "\033[32m===== 重新更新+安装passwall Feeds =====\033[0m"
 ./scripts/feeds install -a -f -p passwall_packages
 ./scripts/feeds install -a -f -p passwall_luci
 ./scripts/feeds install luci-app-passwall -p passwall_luci
+
+# ======================== 使用 ImmortalWrt 官方 shadowsocks-rust（自带 vendor tarball）========================
+# 新版 ImmortalWrt 的 rust-package.mk 强制 cargo --offline，要求 Rust 包自带 vendor tarball。
+# passwall_packages 的 shadowsocks-rust 1.25.0 没有 vendor tarball，离线解析 `aes` crate 会失败。
+# 官方 feeds/packages 的 shadowsocks-rust 1.24.0 自带 vendor，已适配新版 Rust 构建；
+# 这里删除 passwall_packages 的这一份（feed 链接 + 本地 clone 副本），只保留官方包。
+rm -rf "${HOME_PATH}/feeds/passwall_packages/shadowsocks-rust" \
+       "${HOME_PATH}/package/feeds/passwall_packages/shadowsocks-rust" \
+       "${HOME_PATH}/package/passwall-packages/shadowsocks-rust" 2>/dev/null
+if [ -d "${HOME_PATH}/feeds/packages/net/shadowsocks-rust" ]; then
+    echo "✅ 使用官方 shadowsocks-rust（带 vendor）；已移除 passwall_packages 的 1.25.0"
+else
+    echo "⚠️ 未找到官方 feeds/packages/net/shadowsocks-rust，请检查 feeds 是否更新"
+fi
 
 # ======================== 强制写入编译配置（无需手动勾选）========================
 #echo -e "\033[32m===== 强制勾选passwall到.config =====\033[0m"

@@ -143,6 +143,17 @@ jobs:
         mixkey: "${{ env.TARGET_PROFILE }}"
         prefix: ${{ github.workspace }}/openwrt
 
+    - name: 准备工具链（tools + toolchain）
+      id: toolchain
+      run: |
+        cd openwrt
+        make defconfig
+        echo "=== 构建 host 工具 (tools/install) ==="
+        make -j$(nproc) tools/install
+        echo "=== 构建交叉工具链 (toolchain/install) ==="
+        make -j$(nproc) toolchain/install
+        echo "✅ tools + toolchain 准备完成"
+
     - name: 单包编译
       id: compile
       run: |

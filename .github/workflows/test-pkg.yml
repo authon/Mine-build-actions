@@ -1,0 +1,173 @@
+#
+# 单包测试（Immortalwrt）
+# 用途：复用 Immortalwrt 的编译环境/代码，只编译 TEST_PACKAGE 指定的那一个包，
+#       快速验证问题（例如 shadowsocks-rust），不发布固件、不触发 index。
+# 手动触发：Actions → 单包测试（Immortalwrt）→ Run workflow
+#   TEST_PACKAGE 填 openwrt 源码树里的包目录（如 package/feeds/packages/shadowsocks-rust）
+#
+name: 单包测试（Immortalwrt）
+
+on:
+  workflow_dispatch:
+    inputs:
+      REPO_BRANCH:
+        description: '天灵源码分支'
+        required: true
+        default: 'master'
+        type: choice
+        options:
+          - 'openwrt-25.12'
+          - 'openwrt-24.10'
+          - 'openwrt-23.05'
+          - 'master'
+      CONFIG_FILE:
+        description: 'seed 配置文件'
+        required: true
+        default: 'x86_64'
+      TEST_PACKAGE:
+        description: '要单测的包目录（相对于 openwrt 目录，如 package/feeds/packages/shadowsocks-rust）'
+        required: true
+        default: 'package/feeds/packages/shadowsocks-rust'
+      INFORMATION_NOTICE:
+        description: 'Telegram或pushplus信息通知'
+        required: true
+        default: '关闭'
+        type: choice
+        options:
+          - '关闭'
+          - 'Telegram'
+          - 'Pushplus'
+      KEEP_WORKFLOWS:
+        description: '清理workflows,保留[X]个runs不被清理'
+        required: true
+        default: '30'
+      KEEP_RELEASES:
+        description: '清理Releases,保留[X]个Releases不被清理'
+        required: true
+        default: '30'
+      SSH_ACTION:
+        description: 'SSH远程配置固件'
+        required: false
+        default: 'false'
+      UPLOAD_FIRMWARE:
+        description: '上传固件到 Github Artifacts（单包测试不使用）'
+        required: false
+        default: 'false'
+      UPLOAD_RELEASE:
+        description: '发布固件到 Github Releases（单包测试不使用）'
+        required: false
+        default: 'false'
+      CACHEWRTBUILD_SWITCH:
+        description: '缓存加速编译'
+        required: false
+        default: 'true'
+      UPDATE_FIRMWARE_ONLINE:
+        description: '在线更新固件（单包测试不使用）'
+        required: false
+        default: 'false'
+
+env:
+  GIT_REPOSITORY: ${{github.repository}}
+  REPO_TOKEN: ${{ secrets.REPO_TOKEN }}
+  PUSH_PLUS_TOKEN: ${{ secrets.PUSH_PLUS_TOKEN }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  WEIXIN_SCKEY: ${{ secrets.WEIXIN_SCKEY }}
+  TZ: Asia/Shanghai
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    name: 单包测试 "${{ inputs.TEST_PACKAGE }}"
+    runs-on: ubuntu-22.04
+    env:
+      FOLDER_NAME: Immortalwrt
+
+    steps:
+    - name: 记录开始时间
+      run: |
+        echo "TEST_START=$(date +%s)" >> $GITHUB_ENV
+
+    - name: 释放Ubuntu磁盘空间
+      uses: authon/Mine-free-disk-space@main
+      with:
+        remove_android: true
+        remove_dotnet: true
+        remove_haskell: true
+        remove_tool_cache: true
+        remove_swap: true
+        remove_docker_image: true
+        remove_packages: "azure-cli google-cloud-cli microsoft-edge-stable google-chrome-stable firefox postgresql* temurin-* *llvm* mysql* dotnet-sdk-*"
+        remove_folders: "/usr/share/swift /usr/share/miniconda /usr/share/az* /usr/share/glade* /usr/local/lib/node_modules /usr/local/share/chromium /usr/local/share/powershell"
+
+    - name: 准备结束
+      uses: actions/checkout@v5
+
+    - name: 检测密匙/文件/版本
+      uses: authon/Mine-common@mishi
+
+    - name: 部署编译环境
+      env:
+        DEBIAN_FRONTEND: noninteractive
+      run: |
+        sudo bash -c 'bash <(curl -fsSL https://github.com/authon/Mine-common/raw/main/custom/ubuntu.sh)'
+        sudo timedatectl set-timezone "$TZ"
+        sudo mkdir -p /${{ env.DIY_WORK }}
+        sudo chown ${USER}:${GROUPS} /${{ env.DIY_WORK }}
+
+    - name: 下载"Immortalwrt"源码
+      working-directory: /${{ env.DIY_WORK }}
+      run: |
+        git clone -q -b "${REPO_BRANCH}" --single-branch "${REPO_URL}" openwrt
+        ln -sf /${{ env.DIY_WORK }}/openwrt ${GITHUB_WORKSPACE}/openwrt
+        bash ${{ env.COMMON_SH }} Diy_feedsconf
+
+    - name: 公告
+      continue-on-error: true
+      uses: authon/Mine-common@message
+
+    - name: 运行自定义文件和其他
+      uses: authon/Mine-common@need
+
+    - name: 编译信息
+      continue-on-error: true
+      if: env.COMPILATION_INFORMATION == 'true'
+      uses: authon/Mine-common@message
+
+    - name: 缓存加速
+      if: env.CACHEWRTBUILD_SWITCH == 'true'
+      uses: stupidloud/cachewrtbuild@main
+      with:
+        ccache: 'true'
+        mixkey: "${{ env.TARGET_PROFILE }}"
+        prefix: ${{ github.workspace }}/openwrt
+
+    - name: 单包编译
+      id: compile
+      run: |
+        cd openwrt
+        make defconfig
+        echo "=== 单包编译目标: ${TEST_PACKAGE} ==="
+        set -o pipefail
+        if make -j$(nproc) ${TEST_PACKAGE}/compile V=s 2>&1 | tee /tmp/testpkg-build.log; then
+          echo "✅ 单包编译成功: ${TEST_PACKAGE}"
+        else
+          rc=$?
+          echo "❌ 单包编译失败 (rc=$rc): ${TEST_PACKAGE}"
+          echo "=== 失败摘要（最后 40 条错误）==="
+          grep -nE 'ERROR:|error:|Error [0-9]+|failed to build|FAILED|Hash mismatch|No such file|cannot find|Patch failed' /tmp/testpkg-build.log | tail -40 || true
+          exit $rc
+        fi
+
+    - name: 单包测试结果
+      if: always()
+      run: |
+        echo "==== 单包测试结果 ===="
+        echo "包: ${TEST_PACKAGE}"
+        echo "步骤结果: ${{ steps.compile.outcome }}"
+        if [ -f /tmp/testpkg-build.log ]; then
+          echo "---- 日志最后 60 行 ----"
+          tail -60 /tmp/testpkg-build.log || true
+        fi
+        end=$(date +%s); dur=$((end - ${TEST_START:-$end}))
+        echo "耗时: $((dur / 60)) 分 $((dur % 60)) 秒"

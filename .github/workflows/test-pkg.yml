@@ -82,6 +82,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       FOLDER_NAME: Immortalwrt
+      TEST_PACKAGE: ${{ inputs.TEST_PACKAGE }}
 
     steps:
     - name: 记录开始时间

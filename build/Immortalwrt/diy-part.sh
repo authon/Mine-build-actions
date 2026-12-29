@@ -73,12 +73,12 @@ fi
 ./scripts/feeds install -f -p packages shadowsocks-rust || echo "⚠️ 官方 shadowsocks-rust 安装失败，请检查 packages feed"
 
 # 镜像目前对 shadowsocks-rust-1.24.0-vendor.tar.zst 全部返回 403/404，
-# 构建系统会回退为本地 cargo vendor 生成一份（sha256 与官方 PKG_VENDOR_HASH 不同）。
-# gen-cargo-vendor-tarball.sh 明确支持 hash=skip 跳过校验，这里改成 skip 让构建接受本地生成的 vendor。
+# 构建系统会回退为本地 cargo vendor 生成一份（sha256 与官方 PKG_HASH 不同；PKG_HASH 才是 vendor tarball 的 hash）。
+# gen-cargo-vendor-tarball.sh 明确支持 hash=skip 跳过校验，这里把 PKG_HASH 改成 skip 让构建接受本地生成的 vendor。
 SS_MAKEFILE="${HOME_PATH}/feeds/packages/net/shadowsocks-rust/Makefile"
 if [ -f "${SS_MAKEFILE}" ]; then
-    sed -i 's/^PKG_VENDOR_HASH:=.*/PKG_VENDOR_HASH:=skip/' "${SS_MAKEFILE}"
-    echo "✅ shadowsocks-rust PKG_VENDOR_HASH → skip"
+    sed -i 's/^PKG_HASH:=.*/PKG_HASH:=skip/' "${SS_MAKEFILE}"
+    echo "✅ shadowsocks-rust PKG_HASH → skip"
 fi
 
 # ======================== 强制写入编译配置（无需手动勾选）========================

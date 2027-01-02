@@ -1,0 +1,13 @@
+#!/bin/sh
+# nlbwmon: 把 netlink conntrack dump 缓冲区从默认 512KB（524288）调到 1MB（1048576）
+# 背景：conntrack 条目多（2000~3000 条）时，nlbwmon 每 30s refresh 会整表 dump，
+# 512KB 收包缓冲不够 -> "Netlink receive failure: Out of memory" /
+# "Unable to dump conntrack: No buffer space available"（ENOBUFS）。
+# 调到 1MB 后日志不再报错，带宽统计恢复正常。
+uci -q get nlbwmon.@nlbwmon[0] >/dev/null 2>&1 || exit 0
+cur="$(uci -q get nlbwmon.@nlbwmon[0].netlink_buffer_size)"
+if [ "$cur" != "1048576" ]; then
+    uci -q set nlbwmon.@nlbwmon[0].netlink_buffer_size='1048576'
+    uci -q commit nlbwmon
+fi
+exit 0
